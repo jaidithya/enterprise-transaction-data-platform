@@ -1,0 +1,78 @@
+# Python bytecode and packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+downloads/
+eggs/
+*.egg
+*.egg-info/
+pip-wheel-metadata/
+share/python-wheels/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Test, coverage, and type-checker caches
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.pytype/
+.ruff_cache/
+.tox/
+noxfile.py.bak
+
+# IDE and editor files
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs and temporary files
+*.log
+logs/
+tmp/
+temp/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Generated local datasets; retain directory placeholders
+data/synthetic/**
+!data/synthetic/.gitkeep
+data/raw/**
+!data/raw/.gitkeep
+data/rejected/**
+!data/rejected/.gitkeep
+
+# dbt generated artifacts and local profiles
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+dbt/profiles.yml
+profiles.yml
+
+# Airflow local runtime artifacts
+airflow/logs/
+airflow/airflow.db
+airflow/*.pid

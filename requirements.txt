@@ -1,0 +1,9 @@
+# Core application and database access (planned)
+
+# Ingestion, transformation, and orchestration (planned)
+
+# Data quality and analytics (planned)
+
+# Dashboard and reporting (planned)
+
+# Development, testing, and linting (planned)
