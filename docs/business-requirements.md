@@ -382,6 +382,8 @@ inside configuration files.
 | REC-022 | Only successfully published warehouse state shall be consumed for business reporting |
 | REC-023 | Finance reconciliation shall account for one transaction fact and the associated account-level ledger effects separately |
 | REC-024 | Initial same-source concurrency shall use one active processing run per source; same-source range-level concurrency is deferred |
+| REC-025 | Publication attempts shall create immutable committed evidence and at most one sanitized failure audit record per failed attempt |
+| REC-026 | Incremental extraction shall use `(updated_at, transaction_id)` with inclusive overlap lower timestamps and a consistent captured upper boundary |
 
 The reconciliation formula shall use the following base identity:
 
@@ -489,10 +491,18 @@ implemented in a later milestone.
 | FR-092 | Audit state and watermark updates shall occur only after the target load and reconciliation reach their approved outcome |
 | FR-093 | If the platform cannot preserve transactional consistency, the state machine shall prevent downstream execution and watermark advancement until recovery |
 | FR-094 | The Finance source shall use UUID transaction IDs and BIGINT source revisions |
+| FR-095 | Ledger effects shall use deterministic source-business identities and shall be replaceable atomically for revised transactions |
+| FR-096 | SCD Type 2 versions shall use scoped natural keys and shall prohibit overlapping validity intervals |
 
-Failure states shall include at minimum: running, load_committed, dbt_running,
-reconciliation_running, reconciliation_passed, publishing, published,
-reconciliation_failed, failed, retry_requested, abandoned, and quarantined.
+Failure and recovery states shall include at minimum: `created`, `running`,
+`load_committed`, `dbt_running`, `dbt_failed`, `reconciliation_running`,
+`reconciliation_passed`, `reconciliation_failed`, `publishing`, `published`,
+`publication_failed`, `failed_recoverable`, `failed_permanent`,
+`retry_requested`, `quarantined`, and `abandoned`. `published` and `abandoned`
+are terminal successful or operator termination states; `failed_permanent`
+requires no automatic retry; `failed_recoverable` and `publishing` preserve
+working data and require recovery validation; `quarantined` requires source or
+operator intervention.
 
 ## 14. Security and Data Governance
 
@@ -570,6 +580,12 @@ reconciliation_failed, failed, retry_requested, abandoned, and quarantined.
 | AC-037 | Streamlit business dashboards expose only successfully published warehouse state | Dashboard source review |
 | AC-038 | Stale, superseded, duplicate and conflicting_payload records remain separate and cannot be counted as inserted or updated | Revision classification test |
 | AC-039 | A Finance transfer produces one transaction fact and two balanced ledger effects | Finance ledger test |
+| AC-040 | One failed publication attempt produces exactly one failure audit record and cannot create mismatched run/attempt evidence | Publication failure test |
+| AC-041 | Committed publication evidence prevents duplicate retry publication and watermark advancement | Recovery test |
+| AC-042 | Incremental extraction uses deterministic `(updated_at, transaction_id)` ordering and inclusive overlap timestamps | Cursor test |
+| AC-043 | Key -1 is present for every applicable unknown dimension and normal identity values remain positive | Dimension DDL/test |
+| AC-044 | Revised transactions replace obsolete ledger effects atomically and preserve deterministic ledger effect identity | Revision ledger test |
+| AC-045 | SCD Type 2 rows prohibit overlapping validity intervals and allow exactly one current row per scoped natural key | SCD constraint test |
 
 Acceptance criteria shall be implemented in pytest or integration test evidence
 as the corresponding milestones provide executable functionality. A document

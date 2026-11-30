@@ -28,7 +28,7 @@ outside source metadata.
 | `currency_code` | `currency_code` | CHAR(3) | Required ISO-style code |
 | `transaction_timestamp` | `source_event_timestamp` | TIMESTAMPTZ | Source event time |
 | `updated_at` | `source_update_timestamp` | TIMESTAMPTZ | Incremental watermark |
-| `transaction_id` | tie-breaker key | VARCHAR | Ordered extraction tie-breaker |
+| `transaction_id` | tie-breaker key | UUID | Ordered extraction tie-breaker |
 
 ## 4. Account Mapping
 
@@ -103,6 +103,18 @@ authoritative source revision precedence:
 An overlap is applied to the lower timestamp and reuses the persisted lower
 tie-breaker according to the source tuple rules.
 
+The standard incremental lower tuple is exclusive:
+
+`(updated_at, transaction_id) > (lower_updated_at, lower_transaction_id)`
+
+Overlap extraction uses an inclusive timestamp lower bound:
+
+`updated_at >= lower_updated_at - overlap_interval`
+
+The upper tuple is captured once and is applied consistently:
+
+`(updated_at, transaction_id) <= (upper_updated_at, upper_transaction_id)`
+
 ## 9. Reconciliation
 
 Source reconciliation includes:
@@ -161,3 +173,9 @@ For a transfer, the fact has one transaction row and the ledger fact has exactly
 two rows with `SUM(signed_amount) = 0`. Transfer amount is counted once in
 `fact_transactions` and is counted only in account debit/credit ledger
 aggregation. A transfer is not a revenue fact.
+
+The ledger effect ID is deterministic from source system, domain, source
+transaction ID, source revision, ledger effect type, stable source account
+natural key and currency. Rematching changes only the published account
+surrogate key and unresolved-reference state. It does not change ledger
+identity or immutable source transaction attributes.

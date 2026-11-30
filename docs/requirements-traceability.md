@@ -86,6 +86,13 @@ This matrix maps approved Milestone 2 requirement identifiers to the Milestone
 | AC-037 | Published-only Streamlit business reporting |
 | AC-038 | Mutually exclusive revision classifications |
 | AC-039 | Finance transaction/ledger grain |
+| AC-040 to AC-045 | Publication, cursor, unknown dimension, ledger revision and SCD integrity |
+| AC-040 | Publication attempt failure audit |
+| AC-041 | Committed evidence recovery |
+| AC-042 | Incremental overlap boundaries |
+| AC-043 | Unknown dimension initialization |
+| AC-044 | Revised ledger replacement |
+| AC-045 | SCD Type 2 constraints |
 
 ## 6. Traceability Maintenance
 
@@ -107,6 +114,11 @@ When a future milestone adds implementation:
 | SCD/rematching | FR-046 to FR-053, FR-050 | effective-time rematch test |
 | Airflow/local execution | FR-072 to FR-083 | DAG dependency and retry test |
 | Source advisory lock | FR-077 to FR-078 | overlapping-run lock test |
+| Publication attempt evidence | REC-017, REC-018, REC-025 | commit/rollback/recovery test |
+| Incremental overlap cursor | FR-020 to FR-028, REC-026 | timestamp/UUID boundary test |
+| Unknown dimensions and rematch | FR-048 to FR-051 | unknown-key/rematch test |
+| Deterministic ledger effects | FR-095, DQ-FIN-002 to DQ-FIN-006 | revised ledger replacement test |
+| SCD Type 2 integrity | FR-096, FR-052 to FR-053 | overlap/current-row test |
 
 ## 8. BRD 1.1 Amendment Summary
 
