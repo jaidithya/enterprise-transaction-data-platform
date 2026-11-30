@@ -1,0 +1,75 @@
+name: enterprise_transaction_platform
+
+services:
+  finance-source:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${FINANCE_DB_NAME:-finance_source}
+      POSTGRES_USER: ${FINANCE_DB_USER:-finance_admin}
+      POSTGRES_PASSWORD: ${FINANCE_DB_PASSWORD:?FINANCE_DB_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:${FINANCE_DB_HOST_PORT:-15433}:5432"
+    volumes:
+      - finance_source_pgdata:/var/lib/postgresql/data
+    networks:
+      - transaction-platform
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+
+  warehouse-db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${WAREHOUSE_DB_NAME:-transaction_warehouse}
+      POSTGRES_USER: ${WAREHOUSE_DB_USER:-warehouse_admin}
+      POSTGRES_PASSWORD: ${WAREHOUSE_DB_PASSWORD:?WAREHOUSE_DB_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:${WAREHOUSE_DB_HOST_PORT:-15434}:5432"
+    volumes:
+      - warehouse_pgdata:/var/lib/postgresql/data
+    networks:
+      - transaction-platform
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+
+networks:
+  transaction-platform:
+    name: ${COMPOSE_PROJECT_NAME:-enterprise_transaction_platform}_network
+    driver: bridge
+
+volumes:
+  finance_source_pgdata:
+  warehouse_pgdata:

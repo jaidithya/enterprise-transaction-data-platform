@@ -5,8 +5,8 @@
 ```mermaid
 flowchart LR
     subgraph Compose["Docker Compose Local Network"]
-        FS[finance-source-postgres]
-        TW[target-warehouse-postgres]
+        FS[finance-source]
+        TW[warehouse-db]
         AF[airflow-webserver-scheduler]
         ST[streamlit]
     end
@@ -27,8 +27,8 @@ local port.
 
 | Service | Proposed role |
 |---|---|
-| `finance-source-postgres` | Synthetic Finance source database |
-| `target-warehouse-postgres` | Warehouse and `ops` control state |
+| `finance-source` | Synthetic Finance source database, published on loopback port 15433 |
+| `warehouse-db` | Warehouse and `ops` control state, published on loopback port 15434 |
 | `airflow` | Scheduler and DAG execution |
 | `airflow-postgres` | Local Airflow metadata database |
 | `airflow` ingestion virtualenv | Reusable Python runner/connectors |
@@ -48,6 +48,15 @@ Local environment variables are documented in `.env.example`, for example:
 - Airflow executor and data path;
 - synthetic API base URL;
 - local Streamlit settings.
+
+The source and warehouse variables distinguish host connectivity from
+container connectivity:
+
+- host: `127.0.0.1:15433` and `127.0.0.1:15434`;
+- container: `finance-source:5432` and `warehouse-db:5432`.
+
+Host ports are configurable through `FINANCE_DB_HOST_PORT` and
+`WAREHOUSE_DB_HOST_PORT` and default to 15433 and 15434.
 
 Actual `.env` files remain excluded. Credentials are synthetic and least
 privilege.
@@ -155,7 +164,12 @@ throughput, availability, or production capacity.
 
 ## 8. Estimated WSL2/Docker Desktop Baseline
 
-This is an estimate pending local measurement, not a performance guarantee:
+Two baselines are documented below. The original estimate is retained for
+historical planning; the measured values describe the validated laptop.
+
+### Original Estimate
+
+This was the pre-measurement planning estimate, not a performance guarantee:
 
 | Resource | Initial baseline |
 |---|---|
@@ -167,7 +181,86 @@ This is an estimate pending local measurement, not a performance guarantee:
 | Airflow | LocalExecutor with 2-4 parallel tasks |
 | Streamlit | 256-512 MB |
 
+### Measured Environment
+
+| Resource | Validated value |
+|---|---|
+| Windows host OS | WSL2 with Docker Desktop |
+| Host logical CPUs | 8 |
+| Host physical RAM | 15.74 GB |
+| Docker Desktop CPUs | 8 |
+| Docker Desktop memory | approximately 7.63 GiB |
+| Available Windows disk | 32.75 GB at validation time |
+| Docker Compose | v2.31.0 |
+| Existing PostgreSQL listeners | Windows ports 5433 and 5434 |
+
+Milestone 4 PostgreSQL containers use 15433 and 15434 for loopback host
+bindings. Each container has a 1 CPU limit and 768 MiB memory limit, with
+0.25 CPU and 256 MiB reservations. The two containers are limited to
+approximately 1.5 GiB combined memory at their configured limits.
+
+### Verified Runtime Results
+
+The following are measured runtime results, not estimates or workload
+benchmarks:
+
+| Item | Verified result |
+|---|---|
+| Docker Compose | v2.31.0-desktop.2 |
+| WSL2 | Running |
+| Host | 8 logical CPUs, 15.74 GB physical RAM |
+| Docker | 8 CPUs, approximately 7.63 GiB RAM |
+| Initial free disk | 32.75 GB |
+| Latest free disk | 54.42 GB |
+| PostgreSQL image | `postgres:16-bookworm` |
+| PostgreSQL | 16.16 |
+| Debian package | `16.16-1.pgdg12+1` |
+| Image ID | `cd0e9518bda5` |
+| Repository digest | `postgres@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37` |
+| Image size | 642 MB |
+
+Both containers reached healthy status and passed in-container database
+authentication. Windows TCP connectivity passed on 127.0.0.1:15433 and
+127.0.0.1:15434. Authenticated SQL connectivity directly from Windows remains
+pending.
+
+The Finance and Warehouse containers each have verified 1 CPU and 768 MiB
+memory limits. Point-in-time idle measurements were:
+
+| Container | Idle memory | Idle CPU |
+|---|---:|---:|
+| finance-source | 30.69 MiB | 0.03% |
+| warehouse-db | 29.88 MiB | 0.08% |
+| Combined | 60.57 MiB | Not additive |
+
+These measurements are not performance benchmarks.
+
+The Finance and Warehouse named volumes retained their mounts and both
+containers returned healthy after restart. Restart completion was 6.7 seconds;
+volume mounts and in-container authentication passed after restart. Application
+record persistence was not tested in this milestone. The Finance container exit
+code was not independently captured.
+
 The 1 million-record benchmark shall not run concurrently with full Airflow,
 source/target databases and repeated dbt builds by default. Docker Compose
 resource limits shall be conservative and shall be tunable. Windows/WSL memory
 is constrained by Docker Desktop settings, not by application claims.
+
+## 9. Milestone 4 Completion Status
+
+Milestone 4 infrastructure implementation and runtime validation are complete.
+Git commit and push remain pending.
+
+Verified runtime and persistence items are summarized in the measured environment
+table and runbook. Future database schema SQL is explicitly blocked by unresolved
+items M-1 and M-2:
+
+- M-1: publication failure audit design;
+- M-2: exact database constraints and indexes.
+
+Least-privilege application roles remain pending. Authenticated SQL connectivity
+directly from Windows remains pending. Application-record persistence testing
+was deferred until the database schema milestone.
+
+The Finance container exit code was not independently captured. No application
+records, database schemas or tables were created in Milestone 4.

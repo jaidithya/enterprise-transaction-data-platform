@@ -40,7 +40,7 @@ recovery, and slowly changing dimensions where appropriate.
 - PostgreSQL and SQLAlchemy
 - SQL and dbt Core
 - Apache Airflow
-- Docker and Docker Compose (planned)
+- Docker and Docker Compose
 - YAML configuration
 - pytest
 - GitHub Actions
@@ -105,6 +105,58 @@ transaction amounts must not be treated as revenue by default.
 
 The listed implementation areas are placeholders at this milestone; their
 presence does not imply that pipeline logic or infrastructure is available.
+
+## Local PostgreSQL Infrastructure
+
+Milestone 4 provides two independent PostgreSQL 16 containers:
+
+| Service | Database | Host port | Container hostname and port |
+|---|---|---|---|
+| `finance-source` | `finance_source` | `127.0.0.1:15433` | `finance-source:5432` |
+| `warehouse-db` | `transaction_warehouse` | `127.0.0.1:15434` | `warehouse-db:5432` |
+
+Copy `.env.example` to `.env`, replace placeholder passwords, and follow
+[Local Infrastructure Setup](docs/runbooks/local-infrastructure-setup.md).
+Never commit `.env`; the repository already excludes `.env` and `.env.*`
+except `.env.example`.
+
+The database ports are loopback-only. The containers communicate over a
+dedicated Compose network. Named volumes persist both databases, and no
+database tables or executable SQL are created by this infrastructure milestone.
+
+### Milestone 4 Runtime Validation
+
+The Docker infrastructure implementation and runtime validation are complete.
+Git commit and push remain pending.
+
+Verified results:
+
+- Docker Compose: v2.31.0-desktop.2
+- WSL2: running
+- Host: 8 logical CPUs and 15.74 GB physical RAM
+- Docker: 8 CPUs and approximately 7.63 GiB RAM
+- Initial free disk: 32.75 GB
+- Latest free disk: 54.42 GB
+- Image: `postgres:16-bookworm`
+- Resolved PostgreSQL: 16.16
+- Debian package: `16.16-1.pgdg12+1`
+- Image ID: `cd0e9518bda5`
+- Repository digest: `postgres@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37`
+- Image size: 642 MB
+
+Both containers are healthy and passed in-container database authentication
+after startup and restart. Windows TCP connectivity passed on ports 15433 and
+15434. This verifies network reachability, not authenticated SQL connectivity
+directly from Windows.
+
+The container CPU limit is 1 CPU and the memory limit is 768 MiB for each
+PostgreSQL service. Point-in-time idle measurements were 30.69 MiB/0.03% CPU
+for Finance and 29.88 MiB/0.08% CPU for Warehouse, totaling 60.57 MiB. These
+are idle observations, not workload benchmark results.
+
+Application-record persistence, least-privilege application roles, authenticated
+SQL connectivity directly from Windows and executable schema SQL remain
+outside Milestone 4.
 
 ## Development Roadmap
 
