@@ -4,12 +4,19 @@
 
 | Item | Description |
 |---|---|
-| Document status | Approved Baseline - Version 1.0 |
+| Document status | Approved Baseline - Version 1.1 |
 | Project | Enterprise Transaction Data Platform |
 | Milestone | 2 - Business Requirements and Functional Design |
 | Data classification | Synthetic data only |
 | Implementation order | Finance, then Retail, then Telecom |
 | Proposed document owner | Project team |
+
+### Version History
+
+| Version | Status | Summary |
+|---|---|---|
+| 1.0 | Approved Baseline | Original cross-domain requirements and acceptance baseline |
+| 1.1 | Approved Baseline | Added explicit stale/superseded/conflicting reconciliation classes; published-state reporting isolation; Finance transaction and ledger fact separation; and initial same-source concurrency deferral |
 
 ## 1. Business Background and Problem Statement
 
@@ -311,6 +318,8 @@ inside configuration files.
 | DQ-013 | Amount reconciliation shall normalize currency and decimal precision before comparison |
 | DQ-014 | Source and target amount comparisons shall use decimal arithmetic and shall not use binary floating-point arithmetic |
 | DQ-015 | Currency conversion shall not occur unless the source, target currency, and configured conversion rule are explicit |
+| DQ-016 | Canonical source payload hashes shall use SHA-256 after canonical business-field serialization |
+| DQ-017 | Payload hashing shall exclude ingestion metadata and non-business source attributes |
 
 ### 8.1 Finance Rules
 
@@ -369,24 +378,33 @@ inside configuration files.
 | REC-018 | A failure after target loading begins shall roll back or otherwise make in-flight loading non-visible before audit and watermark advancement complete |
 | REC-019 | Record-level lineage shall preserve source record identifier, raw or landing location, run identifier, validation outcome, and target key or surrogate key |
 | REC-020 | Retail reconciliation shall explicitly show linked return and refund amounts and shall prevent the same reversal amount from being counted twice |
+| REC-021 | Reconciliation shall classify stale, superseded, and conflicting_payload source revisions separately from duplicate records |
+| REC-022 | Only successfully published warehouse state shall be consumed for business reporting |
+| REC-023 | Finance reconciliation shall account for one transaction fact and the associated account-level ledger effects separately |
+| REC-024 | Initial same-source concurrency shall use one active processing run per source; same-source range-level concurrency is deferred |
 
 The reconciliation formula shall use the following base identity:
 
 `extracted count = landed count`
 
-For accepted processing:
+For landing and source validation:
 
-`extracted count = accepted count + rejected count + duplicate count`
+`landed count = accepted count + rejected count + duplicate count
++ stale count + superseded count + conflicting_payload count`
 
 For target application:
 
-`target processed count = inserted count + updated count + unchanged count
-+ rejected count + duplicate count`
+`accepted count = inserted count + updated count + unchanged count`
 
-The reconciliation report shall identify source, land, accepted, target,
-inserted, updated, unchanged, rejected, and duplicate totals separately.
-Retry and replay runs shall retain a clear distinction between unchanged
-records and duplicate source attempts.
+Rejected, duplicate, stale, superseded, and conflicting_payload records are
+mutually exclusive source outcomes and shall not be counted as inserted,
+updated, or unchanged target records.
+
+The reconciliation report shall identify extracted, landed, accepted,
+rejected, duplicate, stale, superseded, conflicting_payload, inserted,
+updated, unchanged, and target totals separately. Retry and replay runs shall
+retain a clear distinction between unchanged records and duplicate source
+attempts.
 
 ## 10. Duplicate Prevention and Idempotency
 
@@ -470,11 +488,11 @@ implemented in a later milestone.
 | FR-091 | Target loading shall commit accepted records only according to the configured run transaction and recovery policy |
 | FR-092 | Audit state and watermark updates shall occur only after the target load and reconciliation reach their approved outcome |
 | FR-093 | If the platform cannot preserve transactional consistency, the state machine shall prevent downstream execution and watermark advancement until recovery |
+| FR-094 | The Finance source shall use UUID transaction IDs and BIGINT source revisions |
 
-Failure states shall include at minimum: running, succeeded, failed,
-reconciliation_failed, quarantined, and retry_requested. A later design may
-add operational states but shall preserve these states or an equivalent
-mapping.
+Failure states shall include at minimum: running, load_committed, dbt_running,
+reconciliation_running, reconciliation_passed, publishing, published,
+reconciliation_failed, failed, retry_requested, abandoned, and quarantined.
 
 ## 14. Security and Data Governance
 
@@ -504,6 +522,10 @@ mapping.
 | NFR-037 | Each benchmark shall record dataset size, batch size, elapsed time, records processed, rejected records, and environment description |
 | NFR-038 | Benchmark results shall be reported as observed local measurements, not production capacity or service-level guarantees |
 | NFR-039 | Benchmark configuration shall be reproducible using synthetic data and a documented local Docker Compose or Python environment |
+| NFR-040 | Abandoned run working data shall be retained for 7 days by default |
+| NFR-041 | Successful run working data shall be retained for 24 hours after publication by default |
+| NFR-042 | Working-data retention periods shall be configurable and shall never remove active or recoverable run data |
+| NFR-043 | Audit, lineage, reconciliation, and quarantine history shall be retained independently of working-data cleanup |
 
 ## 15. Business Acceptance Criteria
 
@@ -541,9 +563,13 @@ mapping.
 | AC-030 | A target record can be traced to its source key, source location or request, run, validation result, and target key | Lineage report or test |
 | AC-031 | Amount reconciliation uses decimal arithmetic and does not report a difference or match incorrectly for configured currency precision | Precision test |
 | AC-032 | A target load, audit state, and watermark update either complete as one recovery-safe outcome or leave no visible partial success that advances downstream state | Transaction-recovery test |
-| AC-033 | Reconciliation reports inserted, updated, unchanged, rejected, duplicate, and target counts without losing source or accepted totals | Reconciliation report test |
+| AC-033 | Reconciliation reports inserted, updated, unchanged, rejected, duplicate, stale, superseded, conflicting_payload, and target counts without losing source or accepted totals | Reconciliation report test |
 | AC-034 | A linked retail return and refund cannot apply the same reversal amount twice to net sales or gross activity | Retail test cases |
 | AC-035 | Apache Airflow, dbt Core, PostgreSQL, Docker Compose, Streamlit, and GitHub Actions are identified as the required platform components | Architecture and configuration review |
+| AC-036 | A publication rollback leaves published warehouse and watermark state unchanged and records failure audit information separately | Publication failure test |
+| AC-037 | Streamlit business dashboards expose only successfully published warehouse state | Dashboard source review |
+| AC-038 | Stale, superseded, duplicate and conflicting_payload records remain separate and cannot be counted as inserted or updated | Revision classification test |
+| AC-039 | A Finance transfer produces one transaction fact and two balanced ledger effects | Finance ledger test |
 
 Acceptance criteria shall be implemented in pytest or integration test evidence
 as the corresponding milestones provide executable functionality. A document
@@ -617,6 +643,10 @@ real-world scale, latency, availability, or cost.
    later implementation milestones.
 7. Apache Airflow is the required orchestration platform, and dbt Core is the
    required SQL transformation and dimensional modeling framework.
+8. The initial Finance source uses UUID transaction IDs and BIGINT revisions.
+9. Incremental Finance extraction uses `(updated_at, transaction_id)`.
+10. Initial concurrency is one active run per source; range-level concurrency is deferred.
+11. Abandoned and successful working data use 7-day and 24-hour defaults respectively.
 8. Reconciliation tolerances and overlap windows will be configured per source
    after source contracts are finalized.
 9. Data retention is configurable and may initially be represented as a

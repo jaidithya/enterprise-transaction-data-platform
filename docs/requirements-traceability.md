@@ -1,0 +1,124 @@
+# Requirements Traceability Matrix
+
+## 1. Purpose
+
+This matrix maps approved Milestone 2 requirement identifiers to the Milestone
+3 design documents and future verification artifacts.
+
+## 2. Business and Functional Requirements
+
+| Requirement | Design coverage | Verification target |
+|---|---|---|
+| BR-001, BR-006, FR-006, FR-034 | HLD component boundaries; configuration design | Connector onboarding test |
+| BR-002, FR-008, REC-019, NFR-025 | Raw, canonical, ops lineage design | Lineage record test |
+| BR-003, FR-023, FR-038 to FR-045 | Idempotency and target key design | Repeat-load integration test |
+| BR-004, FR-064 to FR-071, FR-091 to FR-093 | State machine and retry/recovery design | Failure/recovery test |
+| BR-005, REC-001 to REC-020 | Reconciliation and control table design | Reconciliation test |
+| BR-007, DQ-FIN-001 to DQ-FIN-006 | Finance fact semantics and mapping | Finance domain test |
+| FR-001, FR-019 | Full-load design | Full-load integration test |
+| FR-002, FR-020 to FR-028 | Incremental boundary and tie-breaker design | Incremental overlap test |
+| FR-003 to FR-005 | HLD source component boundaries | Connector tests |
+| FR-010 to FR-011, DQ-009 | Quarantine and reprocessing design | Quarantine/reprocessing test |
+| FR-012, FR-037 | Configuration/schema validation | Contract drift test |
+| FR-017, DQ and data model SCD design | SCD 1/2 design | Dimension history test |
+| FR-072 to FR-083 | Airflow, metadata scheduling, and backfill design | DAG dependency/concurrency test |
+| FR-084 to FR-090 | Streamlit and alert design | Dashboard and alert test |
+
+## 3. Data Quality and Reconciliation
+
+| Requirement | Design coverage | Verification target |
+|---|---|---|
+| DQ-001 to DQ-012 | Canonical contract and validation | Unit validation suite |
+| DQ-013 to DQ-015 | Decimal and currency design | Precision/currency test |
+| DQ-FIN-001 to DQ-FIN-006 | Finance mapping and fact grain | Finance semantics test |
+| DQ-RTL-001 to DQ-RTL-007 | Retail fact preparation rules | Retail reversal test |
+| DQ-TEL-001 to DQ-TEL-005 | Telecom canonical extension readiness | Telecom domain test |
+| REC-001 to REC-003 | Extract/land/accept/load reconciliation | Pipeline reconciliation test |
+| REC-004 | Count reconciliation | Count report test |
+| REC-005, REC-015 to REC-016 | Decimal/currency reconciliation | Amount precision test |
+| REC-013 | Insert/update/unchanged/rejected/duplicate accounting | Reconciliation accounting test |
+| REC-017 to REC-018 | State machine and recovery-safe transaction design | Partial-failure test |
+| REC-019 | Source-to-target lineage design | Lineage report test |
+| REC-020 | Retail linked reversal design | Double-count test |
+
+## 4. Non-Functional Requirements
+
+| Requirement | Design coverage | Verification target |
+|---|---|---|
+| NFR-001 | Python 3.12 runtime | CI interpreter check |
+| NFR-002 | Parameterized SQL | Static code test |
+| NFR-003, NFR-018 to NFR-024 | Environment and secret design | Configuration/security review |
+| NFR-004 | Synthetic-only source/baseline | Fixture review |
+| NFR-005, FR-059 to FR-060 | Structured logging design | Log-format test |
+| NFR-006, NFR-007 | Shared connector and configuration design | Reusable framework test |
+| NFR-008 | Run/source log context | Log context test |
+| NFR-028 | PostgreSQL target | Infrastructure review |
+| NFR-029 | dbt Core architecture | dbt parse/test run |
+| NFR-030 | Docker Compose topology | Compose startup check |
+| NFR-031 | Streamlit architecture | Dashboard smoke test |
+| NFR-032 to NFR-035 | GitHub Actions and alerts | CI and alert tests |
+| NFR-036 to NFR-039 | Local benchmark design | 10K/100K/1M benchmark report |
+
+## 5. Acceptance Criteria
+
+| Acceptance | Design evidence |
+|---|---|
+| AC-001 to AC-002 | HLD and domain mapping |
+| AC-003 to AC-005 | Full/incremental state and idempotency design |
+| AC-006 to AC-007 | Duplicate and quarantine design |
+| AC-008 to AC-009 | Reconciliation and watermark design |
+| AC-010 to AC-014 | Recovery, late data, dimensions, and contract design |
+| AC-015 to AC-018 | Audit, logs, configuration, and security design |
+| AC-019 to AC-020 | Finance-first implementation and domain semantics |
+| AC-021 to AC-024 | Airflow dependencies, schedules, locking, backfill |
+| AC-025 | CSV file tracking and missing/delayed alerts |
+| AC-026 | Benchmark architecture and report fields |
+| AC-027 | Alert control design |
+| AC-028 | Streamlit architecture |
+| AC-029 | GitHub Actions design |
+| AC-030 | Lineage design |
+| AC-031 | Decimal/currency design |
+| AC-032 | Target/audit/watermark state machine |
+| AC-033 | Reconciliation result accounting |
+| AC-034 | Retail return/refund fact rules |
+| AC-035 | Approved platform baseline |
+| AC-036 | Publication rollback and separate failure audit |
+| AC-037 | Published-only Streamlit business reporting |
+| AC-038 | Mutually exclusive revision classifications |
+| AC-039 | Finance transaction/ledger grain |
+
+## 6. Traceability Maintenance
+
+When a future milestone adds implementation:
+
+1. link code, dbt model, DAG, test, or dashboard artifact to its requirement IDs;
+2. record actual verification evidence;
+3. mark only executed tests as passed;
+4. preserve baseline IDs rather than renaming approved requirements.
+
+## 7. Revised Design Additions
+
+| Design topic | Requirement mapping | Additional verification |
+|---|---|---|
+| Fact and ledger grain | DQ-FIN-002 to DQ-FIN-006, REC-006 | Transfer fact and ledger balance test |
+| Publication barrier | REC-017, REC-018, FR-091 to FR-093 | dbt-failure visibility test |
+| Revision precedence | FR-038 to FR-045, DQ-008 | stale/conflict revision test |
+| Reconciliation split | REC-001 to REC-020 | numeric reconciliation test cases |
+| SCD/rematching | FR-046 to FR-053, FR-050 | effective-time rematch test |
+| Airflow/local execution | FR-072 to FR-083 | DAG dependency and retry test |
+| Source advisory lock | FR-077 to FR-078 | overlapping-run lock test |
+
+## 8. BRD 1.1 Amendment Summary
+
+The approved BRD is now **Version 1.1**. The requested amendments are recorded
+in the BRD Document Control, Reconciliation, Acceptance Criteria, and
+Scope/Assumptions sections:
+
+1. `stale`, `superseded`, and `conflicting_payload` are separate mutually
+   exclusive reconciliation classes.
+2. Business reporting is restricted to successfully published warehouse state.
+3. Finance transaction facts and account-level ledger facts are separate.
+4. Same-source range-level concurrency is deferred; initial concurrency is one
+   active processing run per source.
+
+No existing identifier was removed or silently renumbered.
