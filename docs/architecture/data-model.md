@@ -48,15 +48,9 @@ Conceptual `staging.canonical_transaction` fields:
 
 ### 2.3 Working Relations
 
-Working relations are created for a single `run_id` and are excluded from
-published reporting. Initial relation prefixes:
-
-- `working_<run_id>.raw_source_record`
-- `working_<run_id>.canonical_transaction`
-- `working_<run_id>.dimension_candidates`
-- `working_<run_id>.fact_transaction`
-- `working_<run_id>.fact_finance_ledger`
-- `working_<run_id>.reconciliation`
+Working relations are fixed `staging.working_*` tables keyed by `run_id` and
+excluded from published reporting. No per-run schema or dynamically named
+relation is created. The complete physical contract is in section 11.
 
 A run-scoped relation shall not be referenced by a Streamlit business view.
 
@@ -91,14 +85,17 @@ Initial facts:
 
 ### 3.1 Finance Fact Grain
 
-One row represents **one accepted source Finance transaction event** identified
-by the source's natural key and revision. Deposits, withdrawals, transfers, and
-payments are distinct transaction type rows.
+One row represents **one currently published accepted source Finance
+transaction** identified by its source business key. `source_revision` records
+the selected version; a newer accepted revision replaces the prior published
+version. Deposits, withdrawals, transfers, and payments are distinct
+transaction type rows.
 
 A transfer shall not be represented as an extra revenue fact. It may use:
-one transaction fact plus exactly two account-level ledger-effect rows. This is
-the approved Finance fact grain and shall not count the transfer twice in
-transaction amount or revenue metrics.
+one transaction fact plus exactly two account-level ledger-effect rows when
+its amount is nonzero. A zero-value transfer has one transaction fact and no
+ledger effects. This is the approved Finance fact grain and shall not count
+the transfer twice in transaction amount or revenue metrics.
 
 ### 3.2 Business and Surrogate Keys
 
@@ -137,7 +134,8 @@ Natural keys are scoped by source system and domain:
 - customer: `(source_system, customer_natural_key)`;
 - transaction type: `(source_system, transaction_type_code)`;
 - currency: `(source_system, currency_code)`;
-- date: `(domain, calendar_date)`.
+- date: `(source_system, calendar_date)`; the shared calendar uses
+  `source_system = 'COMMON'`.
 
 Type 1 dimensions use one current row per scoped natural key. Type 2 dimensions
 use effective-dated rows for attributes that require history.
@@ -152,9 +150,9 @@ constraints. Each applicable dimension initializes row `-1` with
 
 For Type 2 dimensions, a fact is matched by:
 
-`effective_start_timestamp <= transaction_event_timestamp`
+`effective_start_at <= transaction_event_timestamp`
 and
-`(effective_end_timestamp IS NULL OR transaction_event_timestamp < effective_end_timestamp)`.
+`(effective_end_at IS NULL OR transaction_event_timestamp < effective_end_at)`.
 
 If no row matches, the fact uses reserved unknown surrogate key `-1` and
 creates `ops.unresolved_dimension_references`. Late-arriving dimension changes
@@ -235,7 +233,7 @@ Recommended dbt layers:
 dbt tests cover uniqueness, required fields, accepted relationships, duplicate
 keys, semantic type values, and singular reconciliation tests.
 
-## 8. Exact Database and Table Specification
+## 8. Database, Source, and Published-Data Context
 
 ### 8.1 Database and Schema Names
 
@@ -297,66 +295,27 @@ Unique constraint: `(source_system, transaction_id)`. Recommended indexes:
 
 ### 8.3 Raw and Staging Tables
 
-#### `raw.source_record`
-
-Columns: `raw_record_id UUID primary key`, `run_id UUID not null`,
-`source_id VARCHAR(50) not null`, `source_system VARCHAR(50) not null`,
-`source_record_key UUID not null`, `source_revision BIGINT not null`,
-`source_update_timestamp TIMESTAMPTZ`, `source_event_timestamp TIMESTAMPTZ`,
-`schema_version VARCHAR(30)`, `payload_hash CHAR(64) not null`,
-`raw_payload JSONB` nullable, `landing_location VARCHAR(1000)`,
-`extracted_timestamp TIMESTAMPTZ not null`, `is_working BOOLEAN not null default true`.
-
-Unique: `(run_id, source_system, source_record_key, source_revision)`.
-Index: `(source_system, source_record_key, source_update_timestamp)`.
-
-#### `staging.canonical_transaction`
-
-Columns: `canonical_transaction_id UUID primary key`, `raw_record_id UUID foreign
-key`, `run_id UUID not null`, `source_system VARCHAR(50) not null`,
-`source_record_key UUID not null`, `source_revision BIGINT not null`,
-`source_update_timestamp TIMESTAMPTZ not null`,
-`source_event_timestamp TIMESTAMPTZ not null`, `domain VARCHAR(30) not null`,
-`transaction_type VARCHAR(50) not null`, `amount NUMERIC(38,6) not null`,
-`currency_code CHAR(3) not null`, `source_sign SMALLINT not null`,
-`payload_hash CHAR(64) not null`, `processing_classification VARCHAR(30)`,
-`domain_extension JSONB`, `is_working BOOLEAN not null default true`.
-
-Checks: `domain = 'FINANCE'` initially or configured domain; `source_sign in (-1,1)`;
-`processing_classification` in `new, newer_revision, identical_revision,
-stale_revision, superseded_revision, conflicting_payload, rejected, duplicate`.
+The fixed, run-scoped physical tables are `raw.source_record`,
+`staging.working_source_record`, and
+`staging.working_canonical_transaction`. Raw identity is a physical occurrence
+identity, not a business transaction uniqueness rule. The complete columns,
+constraints, indexes, and deletion behavior are specified in section 11.
+`staging.canonical_transaction` is a conceptual canonical contract, not an
+additional persistent table.
 
 ### 8.4 Published Dimensions
 
-Recommended table: `warehouse.dim_account`.
-
-Natural key `account_natural_key VARCHAR(255)`; surrogate
-`account_key BIGINT`; customer key `BIGINT`; attributes, effective timestamps,
-current flag and source revision.
-
-All dimensions reserve surrogate key `-1` as unknown. Each dimension table
-uses surrogate primary key and natural/effective unique constraints.
-
-Type 2 recommended columns:
-
-- `*_key BIGINT primary key`;
-- `*_natural_key VARCHAR(255) not null`;
-- `effective_start_timestamp TIMESTAMPTZ not null`;
-- `effective_end_timestamp TIMESTAMPTZ null`;
-- `is_current BOOLEAN not null`;
-- `source_revision BIGINT`;
-- `source_update_timestamp TIMESTAMPTZ not null`;
-- `payload_hash CHAR(64) not null`.
-
-Unique validity interval: `(natural_key, effective_start_timestamp)`.
-No overlapping same-natural-key intervals.
-
-PostgreSQL may enforce non-overlap with `btree_gist` and an exclusion
-constraint scoped by source system and natural key. The extension is approved
-as a proposed implementation, subject to runtime validation. If unavailable,
-publication and rematch application transactions must enforce no overlap.
+The physical natural-key types are those in section 11.4. Type 2 rows use
+`effective_start_at` and `effective_end_at`. Unknown rows use key `-1` and have
+no ordinary natural-key value. Natural-key uniqueness excludes unknown rows.
+Type 2 interval non-overlap is checked in the publication/rematch transaction;
+the initial physical design does not require `btree_gist` or another extension.
 
 ### 8.5 Published Transaction and Ledger Facts
+
+The complete physical definitions, including dimension surrogate foreign keys,
+are in section 11.4. The source transaction and ledger grains below remain
+unchanged.
 
 #### `warehouse.fact_transactions`
 
@@ -384,8 +343,9 @@ Unique: `(source_system, domain, source_transaction_id)`.
 
 #### `warehouse.fact_finance_ledger`
 
-One row per account-level ledger effect. A transfer creates exactly two balanced
-rows with the same `source_transaction_id` and opposing `signed_amount`.
+One row per account-level ledger effect. A nonzero transfer creates exactly two
+balanced rows with the same `source_transaction_id` and opposing
+`signed_amount`; a zero transfer creates none.
 
 | Column | PostgreSQL type | Null | Default | Key |
 |---|---|---|---|---|
@@ -406,8 +366,10 @@ rows with the same `source_transaction_id` and opposing `signed_amount`.
 Unique: `(ledger_effect_id)` and `(transaction_key, ledger_effect, source_account_natural_key)`.
 Check: `ledger_effect='DEBIT'` requires negative `signed_amount`;
 `ledger_effect='CREDIT'` requires positive `signed_amount`.
-Transfer balance invariant: for each `transaction_key` with type TRANSFER,
-`SUM(signed_amount) = 0` and exactly two published ledger rows exist.
+Transfer balance invariant: for each nonzero `transaction_key` with type
+TRANSFER, `SUM(signed_amount) = 0` and exactly two published ledger rows exist.
+Zero-value transactions remain in the transaction fact but have zero expected
+ledger rows.
 
 Reporting aggregation:
 
@@ -449,6 +411,12 @@ erDiagram
 Surrogate keys use `BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 1)`.
 Unknown dimension surrogate key `-1` is inserted manually. The reserved key is
 excluded from identity sequences and cannot be assigned normal identity values.
+The detailed entries in sections 10.2-10.6 are retained as historical design
+summaries. The complete, implementation-authoritative physical dictionary is
+section 11; it resolves omissions and supersedes any conflicting earlier
+conceptual definition. In particular, it standardizes `run_status`, raw
+occurrence identity, fixed run-scoped staging, natural-key nullability for
+unknown members, and the index/FK contracts.
 
 ### 10.1 Source Tables
 
@@ -497,13 +465,17 @@ non-transfer requires destination account to be null.
 Indexes: `(updated_at, transaction_id)`, `(account_id, updated_at)`,
 `(destination_account_id, updated_at)`, `(source_revision)`.
 
-### 10.2 Raw and Working Tables
+### 10.2 Historical Summary (Superseded by Section 11)
 
 #### `transaction_warehouse.raw.source_record`
 
 Columns: `raw_record_id UUID PK`, `run_id UUID NOT NULL FK pipeline_run`,
 `source_id VARCHAR(50) NOT NULL`, `source_system VARCHAR(50) NOT NULL`,
-`source_record_key UUID NOT NULL`, `source_revision BIGINT NOT NULL`,
+`source_entity_type VARCHAR(50) NOT NULL`,
+`source_identifier_type VARCHAR(50) NOT NULL`,
+`source_identifier_mapping_version VARCHAR(20) NOT NULL`,
+`source_record_key UUID NULL`, `source_record_key_original TEXT NULL`,
+`source_revision BIGINT NULL`,
 `source_update_timestamp TIMESTAMPTZ`, `source_event_timestamp TIMESTAMPTZ`,
 `schema_version VARCHAR(30) NOT NULL`, `payload_hash CHAR(64) NOT NULL`,
 `raw_payload JSONB`, `landing_location VARCHAR(1000)`,
@@ -527,8 +499,10 @@ Columns: `run_id UUID`, `raw_record_id UUID`, `source_system VARCHAR(50)`,
 Primary key: `(run_id, raw_record_id)`.
 Foreign key: composite `(run_id, raw_record_id)` to a matching raw record/run
 pair; `ON DELETE CASCADE` is permitted only with terminal working-data cleanup.
-Unique accepted working occurrence: `(run_id, source_system, source_record_key,
-source_revision)`.
+There is one classification per physical raw occurrence. Occurrence-level
+classification has no business-key/revision uniqueness constraint; canonical
+revision uniqueness belongs to `working_canonical_transaction` as specified
+in section 11.
 
 #### `transaction_warehouse.staging.working_canonical_transaction`
 
@@ -555,7 +529,7 @@ key. Every row references no raw or canonical record outside the same run.
 Working tables use `ON DELETE CASCADE` only under terminal run cleanup; audit
 and published tables use `ON DELETE RESTRICT`.
 
-### 10.3 Published Tables
+### 10.3 Historical Summary (Superseded by Section 11)
 
 Published dimensions are fully described in section 8 and use identity starting
 at 1, key `-1` for unknown, scoped natural keys and effective-dated Type 2 rules.
@@ -577,7 +551,7 @@ Unique: `(ledger_effect_id)` and
 Ledger effect ID is immutable across rematching.
 Foreign keys use `ON DELETE RESTRICT`.
 
-### 10.4 Operational Tables
+### 10.4 Historical Summary (Superseded by Section 11)
 
 All operational tables use UTC `TIMESTAMPTZ` and default `created_at` to
 `CURRENT_TIMESTAMP` unless separately specified.
@@ -644,7 +618,7 @@ and `ops.unresolved_dimension_references` retain the exact columns already
 specified in the control-table design, with UTC timestamps, named constraints
 and indexes listed there.
 
-### 10.5 Dimension Tables
+### 10.5 Historical Summary (Superseded by Section 11)
 
 Every dimension table has a surrogate primary key `*_key BIGINT`. Natural
 identity is scoped by source system and domain. Unknown member row `-1` is
@@ -718,7 +692,7 @@ The unknown member in each dimension uses key `-1`, `is_unknown = TRUE`,
 and no ordinary natural-key value. Normal rows use positive keys,
 `is_unknown = FALSE`, and appropriate scoped natural keys.
 
-### 10.6 Intermediate Tables
+### 10.6 Intermediate Model Summary
 
 `intermediate.normalized_transaction`:
 
@@ -748,3 +722,511 @@ and no ordinary natural-key value. Normal rows use positive keys,
 - `currency_code CHAR(3)`;
 - `effect_timestamp TIMESTAMPTZ`;
 - `created_at TIMESTAMPTZ`.
+
+## 11. Approved Physical Dictionary Completion
+
+This section completes the physical design for `ops`, `raw`, `staging`, and
+`warehouse`. The exact `ops` column definitions are in
+`control-table-design.md` section 11 and are summarized here by the dependency
+order. PostgreSQL `TIMESTAMPTZ` values are UTC. `CURRENT_TIMESTAMP` means the
+start time of the current transaction, not commit time. Unless a column is
+explicitly marked NULL, it is NOT NULL; defaults are stated inline. No
+extension is required by this dictionary.
+
+### 11.1 Operational Tables
+
+The 14 operational tables are:
+`ops.pipeline_run`, `ops.pipeline_watermark`, `ops.source_file`,
+`ops.reconciliation_result`, `ops.quarantine_record`, `ops.alert_record`,
+`ops.lineage_record`, `ops.concurrency_lock`, `ops.batch_checkpoint`,
+`ops.retry_attempt`, `ops.unresolved_dimension_references`,
+`ops.publication_attempt`, `ops.committed_publication_evidence`, and
+`ops.publication_failure`.
+
+All columns, defaults, named keys/checks, indexes, and `ON DELETE` actions for
+these relations are specified in `control-table-design.md` section 11. The
+run-state column is `run_status`. All operational `created_at` columns default
+to `CURRENT_TIMESTAMP` unless an entry specifies otherwise. The
+`unresolved_dimension_references.transaction_key` FK is deferred until
+`warehouse.fact_transactions` exists; its exact name and action are specified
+in the control-table design.
+
+### 11.2 Raw Occurrences
+
+#### `raw.source_record`
+
+Columns: `raw_record_id UUID NOT NULL`, `run_id UUID NOT NULL`,
+`source_id VARCHAR(50) NOT NULL`, `source_system VARCHAR(50) NOT NULL`,
+`source_entity_type VARCHAR(50) NOT NULL`,
+`source_identifier_type VARCHAR(50) NOT NULL`,
+`source_identifier_mapping_version VARCHAR(20) NOT NULL`,
+`source_record_key UUID NULL`, `source_record_key_original TEXT NULL`,
+`source_revision BIGINT NULL`,
+`source_update_timestamp TIMESTAMPTZ NULL`,
+`source_event_timestamp TIMESTAMPTZ NULL`, `schema_version VARCHAR(30) NOT NULL`,
+`payload_hash CHAR(64) NOT NULL`, `raw_payload JSONB NULL`,
+`landing_location VARCHAR(1000) NULL`, `source_location VARCHAR(1000) NULL`,
+`source_row_number BIGINT NULL`,
+`extracted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`,
+`created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+
+PK `pk_raw_source_record(raw_record_id)`;
+unique `uq_raw_source_record_run_record(run_id, raw_record_id)` to support
+run-qualified composite references;
+unique occurrence keys `uq_raw_source_record_run_location_row(run_id,
+source_location, source_row_number)` and
+`uq_raw_source_record_occurrence(run_id, source_system, source_entity_type,
+source_record_key, source_revision, source_location, source_row_number)`;
+check `ck_raw_source_record_location_row_pair` requires source location and row
+number to be both NULL or both non-NULL; check
+`ck_raw_source_record_key_original` requires original identifier text whenever
+the canonical source key is present; check
+`ck_raw_source_record_identifier_mapping` permits `native-v1` only with
+identifier type `uuid` and `uuid5-v1` only with a non-UUID identifier type;
+composite FK
+`fk_raw_source_record_run_source(run_id, source_id)` to
+`ops.pipeline_run(run_id, source_id) ON DELETE RESTRICT`.
+
+Indexes: `ix_raw_source_record_run(run_id)`;
+`ix_raw_source_record_source_revision(source_system, source_record_key,
+source_revision)`; `ix_raw_source_record_payload_hash(payload_hash)`;
+`ix_raw_source_record_extracted_at(extracted_at)`.
+There is deliberately no unique constraint on the source business key and
+revision alone. Distinct file rows, repeated records, stale/superseded
+revisions, and conflicting payloads remain separate raw occurrences. The
+canonical UUID and revision may be NULL for an occurrence whose identifier or
+revision is absent or invalid; `raw_record_id` still identifies that physical
+occurrence, and the original identifier text is retained when present.
+
+### 11.3 Fixed Run-Scoped Staging
+
+All working tables have a composite key beginning with `run_id`. Their
+run-qualified foreign keys use `ON DELETE CASCADE` only for terminal working
+data cleanup. Raw, operational audit, lineage, reconciliation, and published
+rows are not removed by these cascades.
+
+#### `staging.working_source_record`
+
+Columns: `run_id UUID NOT NULL`, `raw_record_id UUID NOT NULL`,
+`source_system VARCHAR(50) NOT NULL`, `source_entity_type VARCHAR(50) NOT NULL`,
+`source_identifier_type VARCHAR(50) NOT NULL`,
+`source_identifier_mapping_version VARCHAR(20) NOT NULL`,
+`source_record_key UUID NULL`,
+`source_record_key_original TEXT NULL`, `source_revision BIGINT NULL`,
+`payload_hash CHAR(64) NOT NULL`,
+`classification VARCHAR(30) NOT NULL`,
+`created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+
+PK `pk_staging_working_source_record(run_id, raw_record_id)`;
+FK `fk_staging_working_source_run(run_id) -> ops.pipeline_run(run_id)
+ON DELETE CASCADE`;
+FK `fk_staging_working_source_raw(run_id, raw_record_id) ->
+raw.source_record(run_id, raw_record_id) ON DELETE CASCADE`;
+index `ix_staging_working_source_revision(run_id, source_system,
+source_record_key, source_revision)`;
+check `ck_staging_working_source_classification` uses `selected`, `new`,
+`newer_revision`, `identical_revision`, `stale_revision`,
+`superseded_revision`, `conflicting_payload`, `rejected`, or `duplicate`.
+Check `ck_staging_working_source_identifier_mapping` permits `native-v1` only
+with identifier type `uuid` and `uuid5-v1` only with a non-UUID identifier
+type.
+Check `ck_staging_working_source_original_identifier` requires original
+identifier text whenever the canonical source key is present.
+This is one classification row per raw occurrence; it does not enforce
+canonical revision uniqueness. `selected` is the single occurrence admitted
+for a non-conflicting source key/revision; additional occurrences with the
+same canonical payload hash are `duplicate`. Older known revisions are
+`stale_revision` or
+`superseded_revision` according to whether they predate the run or are replaced
+within it, conflicting payloads are not selected, and invalid rows are
+`rejected`. A deterministic ordering by source location, source row number, and
+raw occurrence UUID chooses among identical repeats. Canonical uniqueness
+remains enforced only by
+`uq_staging_working_canonical_revision`.
+Copied source identity fields and `payload_hash` must equal the referenced raw
+occurrence; the composite raw FK guarantees run ownership, and the loader
+validates the copied fields before classification.
+
+#### `staging.working_canonical_transaction`
+
+Columns: `run_id UUID NOT NULL`, `canonical_transaction_id UUID NOT NULL`,
+`raw_record_id UUID NOT NULL`, `source_system VARCHAR(50) NOT NULL`,
+`source_transaction_id UUID NOT NULL`, `source_revision BIGINT NOT NULL`,
+`source_update_timestamp TIMESTAMPTZ NULL`,
+`source_event_timestamp TIMESTAMPTZ NOT NULL`, `domain VARCHAR(30) NOT NULL`,
+`transaction_type VARCHAR(50) NOT NULL`, `amount NUMERIC(38,6) NOT NULL`,
+`currency_code CHAR(3) NOT NULL`, `source_sign SMALLINT NOT NULL`,
+`payload_hash CHAR(64) NOT NULL`, `classification VARCHAR(30) NOT NULL`,
+`domain_extension JSONB NULL`,
+`created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+
+PK `pk_staging_working_canonical_transaction(run_id,
+canonical_transaction_id)`;
+FK `fk_staging_working_canonical_run(run_id) -> ops.pipeline_run(run_id)
+ON DELETE CASCADE`;
+FK `fk_staging_working_canonical_source(run_id, raw_record_id) ->
+staging.working_source_record(run_id, raw_record_id) ON DELETE CASCADE`;
+index `ix_staging_working_canonical_raw(run_id, raw_record_id)`;
+unique `uq_staging_working_canonical_revision(run_id, source_system,
+source_transaction_id, source_revision)`; check
+`ck_staging_working_canonical_sign` requires `source_sign IN (-1, 1)`; check
+`ck_staging_working_canonical_classification` allows only `selected`, `new`,
+`newer_revision`, and `identical_revision`. This table retains unique
+`(run_id, source_system, source_transaction_id, source_revision)` canonical
+revision keys; duplicate physical occurrences remain represented in
+`working_source_record` and raw.
+
+#### Other approved working tables
+
+`staging.working_dimension_candidate` columns:
+`run_id UUID NOT NULL`, `dimension_candidate_id UUID NOT NULL`,
+`raw_record_id UUID NOT NULL`, `dimension_type VARCHAR(50) NOT NULL`,
+`source_system VARCHAR(50) NOT NULL`,
+`dimension_business_key VARCHAR(255) NOT NULL`,
+`source_revision BIGINT NULL`, `source_update_timestamp TIMESTAMPTZ NULL`,
+`effective_start_at TIMESTAMPTZ NULL`, `effective_end_at TIMESTAMPTZ NULL`,
+`is_current BOOLEAN NULL`, `attribute_payload JSONB NOT NULL`,
+`payload_hash CHAR(64) NOT NULL`,
+`created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+PK `pk_staging_working_dimension_candidate(run_id, dimension_candidate_id)`;
+FK `fk_staging_working_dimension_run(run_id) -> ops.pipeline_run(run_id)
+ON DELETE CASCADE`;
+FK `fk_staging_working_dimension_raw(run_id, raw_record_id)` to
+`staging.working_source_record(run_id, raw_record_id) ON DELETE CASCADE`;
+check `ck_staging_working_dimension_window` requires
+`effective_end_at IS NULL OR (effective_start_at IS NOT NULL AND
+effective_end_at > effective_start_at)`; index
+`ix_staging_working_dimension_key(run_id, dimension_type, source_system,
+dimension_business_key)`; index
+`ix_staging_working_dimension_raw(run_id, raw_record_id)`.
+
+`staging.working_fact_transaction` columns:
+`run_id UUID NOT NULL`, `working_transaction_id UUID NOT NULL`,
+`canonical_transaction_id UUID NOT NULL`, `source_system VARCHAR(50) NOT NULL`,
+`domain VARCHAR(30) NOT NULL`, `source_transaction_id UUID NOT NULL`,
+`source_revision BIGINT NOT NULL`, `transaction_type VARCHAR(50) NOT NULL`,
+`transaction_timestamp TIMESTAMPTZ NOT NULL`, `currency_code CHAR(3) NOT NULL`,
+`transaction_amount NUMERIC(38,6) NOT NULL`, `source_sign SMALLINT NOT NULL`,
+`account_natural_key UUID NULL`, `destination_account_natural_key UUID NULL`,
+`created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+PK `pk_staging_working_fact_transaction(run_id, working_transaction_id)`;
+FK `fk_staging_working_fact_run(run_id) -> ops.pipeline_run(run_id)
+ON DELETE CASCADE`;
+FK `fk_staging_working_fact_canonical(run_id, canonical_transaction_id)` to
+`staging.working_canonical_transaction(run_id, canonical_transaction_id)
+ON DELETE CASCADE`; unique `uq_staging_working_fact_candidate(run_id,
+source_system, domain, source_transaction_id, source_revision)`; check
+`ck_staging_working_fact_sign` requires `source_sign IN (-1, 1)`;
+index `ix_staging_working_fact_canonical(run_id, canonical_transaction_id)`.
+
+`staging.working_fact_finance_ledger` columns:
+`run_id UUID NOT NULL`, `working_ledger_id UUID NOT NULL`,
+`working_transaction_id UUID NOT NULL`, `ledger_effect_id UUID NOT NULL`,
+`source_transaction_id UUID NOT NULL`, `source_revision BIGINT NOT NULL`,
+`source_account_natural_key UUID NOT NULL`, `ledger_effect VARCHAR(20) NOT NULL`,
+`signed_amount NUMERIC(38,6) NOT NULL`, `currency_code CHAR(3) NOT NULL`,
+`effect_timestamp TIMESTAMPTZ NOT NULL`,
+`created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+PK `pk_staging_working_fact_finance_ledger(run_id, working_ledger_id)`;
+FK `fk_staging_working_ledger_run(run_id) -> ops.pipeline_run(run_id)
+ON DELETE CASCADE`;
+FK `fk_staging_working_ledger_transaction(run_id, working_transaction_id)` to
+`staging.working_fact_transaction(run_id, working_transaction_id)
+ON DELETE CASCADE`;
+unique `uq_staging_working_ledger_effect(run_id, ledger_effect_id)`; check
+`ck_staging_working_ledger_sign` requires DEBIT with a negative signed amount
+or CREDIT with a positive signed amount; index
+`ix_staging_working_ledger_transaction(run_id, working_transaction_id)`.
+
+`staging.working_reconciliation` columns:
+`working_reconciliation_id UUID NOT NULL`, `run_id UUID NOT NULL`,
+`source_id VARCHAR(50) NOT NULL`, `reconciliation_scope VARCHAR(100) NOT NULL`,
+`source_record_key UUID NULL`, `domain VARCHAR(30) NULL`,
+`source_revision BIGINT NULL`, `target_revision BIGINT NULL`,
+`currency_code CHAR(3) NULL`, `extracted_count BIGINT NOT NULL DEFAULT 0`,
+`landed_count BIGINT NOT NULL DEFAULT 0`, `accepted_count BIGINT NOT NULL DEFAULT 0`,
+`rejected_count BIGINT NOT NULL DEFAULT 0`, `duplicate_count BIGINT NOT NULL DEFAULT 0`,
+`stale_count BIGINT NOT NULL DEFAULT 0`, `superseded_count BIGINT NOT NULL DEFAULT 0`,
+`conflicting_payload_count BIGINT NOT NULL DEFAULT 0`,
+`inserted_count BIGINT NOT NULL DEFAULT 0`, `updated_count BIGINT NOT NULL DEFAULT 0`,
+`unchanged_count BIGINT NOT NULL DEFAULT 0`,
+`target_transaction_count BIGINT NOT NULL DEFAULT 0`,
+`target_ledger_effect_count BIGINT NOT NULL DEFAULT 0`,
+`source_amount NUMERIC(38,6) NULL`, `target_amount NUMERIC(38,6) NULL`,
+`difference_amount NUMERIC(38,6) NULL`,
+`tolerance_amount NUMERIC(38,6) NULL`, `status VARCHAR(20) NOT NULL`,
+`reason VARCHAR(1000) NULL`,
+`created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+It omits only the `published` column from `ops.reconciliation_result`.
+PK `pk_staging_working_reconciliation(run_id,
+working_reconciliation_id)`; partial unique index
+`uq_staging_working_reconciliation_aggregate(run_id, source_id,
+reconciliation_scope, domain, currency_code, source_revision, target_revision)
+NULLS NOT DISTINCT WHERE source_record_key IS NULL`; partial unique index
+`uq_staging_working_reconciliation_record(run_id, source_id,
+reconciliation_scope, domain, source_record_key, source_revision,
+target_revision, currency_code) NULLS NOT DISTINCT WHERE source_record_key IS
+NOT NULL`; composite FK
+`fk_staging_working_reconciliation_run_source(run_id, source_id)` to
+`ops.pipeline_run(run_id, source_id) ON DELETE CASCADE`;
+check `ck_staging_working_reconciliation_amounts` requires either all four
+amount/tolerance fields to be NULL, or all four to be NOT NULL with a non-NULL
+currency, `difference_amount = source_amount - target_amount`, and
+`tolerance_amount >= 0`; check `ck_staging_working_reconciliation_status`
+allows `warning`, `failed`,
+`passed`; check `ck_staging_working_reconciliation_counts_nonnegative`
+requires all count columns to be nonnegative; index
+`ix_staging_working_reconciliation_status(run_id, status)`.
+
+### 11.4 Dimensions and Published Facts
+
+Surrogate keys are `BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 1)`.
+The unknown row uses explicit key `-1`; normal identity generation starts at
+1. For all dimensions, `is_unknown BOOLEAN NOT NULL`, `created_at TIMESTAMPTZ
+NOT NULL DEFAULT CURRENT_TIMESTAMP`, and a named check requires key `-1` iff
+`is_unknown = TRUE`. Natural-key columns are nullable only to represent the
+unknown row, which has no ordinary natural-key value. Normal rows require their
+scoped source and natural keys. Natural-key unique indexes exclude unknown rows.
+
+`warehouse.dim_customer`:
+`customer_key BIGINT PK`, `source_system VARCHAR(50) NULL`,
+`customer_natural_key UUID NULL`, `customer_status VARCHAR(30) NULL`,
+`customer_segment VARCHAR(50) NULL`, `effective_start_at TIMESTAMPTZ NULL`,
+`effective_end_at TIMESTAMPTZ NULL`, `is_current BOOLEAN NOT NULL`,
+`source_revision BIGINT NULL`, `source_update_timestamp TIMESTAMPTZ NULL`,
+`payload_hash CHAR(64) NULL`, `is_unknown BOOLEAN NOT NULL`, `created_at`.
+PK `pk_warehouse_dim_customer(customer_key)`; check
+`ck_warehouse_dim_customer_surrogate` requires `(customer_key = -1 AND
+is_unknown)` or `(customer_key > 0 AND NOT is_unknown)`; check
+`ck_warehouse_dim_customer_identity` requires source, natural, effective-start,
+source-update, and hash values for ordinary rows and NULL source, natural,
+effective, and hash values plus `is_current = FALSE` for the unknown row; check
+`ck_warehouse_dim_customer_effective_window` requires an absent end or
+`effective_end_at > effective_start_at`. Unique partial indexes:
+`uq_warehouse_dim_customer_version(source_system, customer_natural_key,
+effective_start_at) WHERE NOT is_unknown`;
+`uq_warehouse_dim_customer_current(source_system, customer_natural_key)
+WHERE NOT is_unknown AND is_current`. Lookup index:
+`ix_warehouse_dim_customer_natural(source_system, customer_natural_key)`.
+
+`warehouse.dim_account`:
+`account_key BIGINT PK`, `source_system VARCHAR(50) NULL`,
+`account_natural_key UUID NULL`, `customer_key BIGINT NOT NULL DEFAULT -1`,
+`account_type VARCHAR(50) NULL`, `account_status VARCHAR(30) NULL`,
+`effective_start_at TIMESTAMPTZ NULL`, `effective_end_at TIMESTAMPTZ NULL`,
+`is_current BOOLEAN NOT NULL`, `source_revision BIGINT NULL`,
+`source_update_timestamp TIMESTAMPTZ NULL`, `payload_hash CHAR(64) NULL`,
+`is_unknown BOOLEAN NOT NULL`, `created_at`.
+PK `pk_warehouse_dim_account(account_key)`; FK
+`fk_warehouse_dim_account_customer(customer_key) ->
+warehouse.dim_customer(customer_key) ON DELETE RESTRICT`; checks
+`ck_warehouse_dim_account_surrogate`,
+`ck_warehouse_dim_account_identity`, and
+`ck_warehouse_dim_account_effective_window` match the customer checks.
+Unique partial indexes:
+`uq_warehouse_dim_account_version(source_system, account_natural_key,
+effective_start_at) WHERE NOT is_unknown`;
+`uq_warehouse_dim_account_current(source_system, account_natural_key)
+WHERE NOT is_unknown AND is_current`. Index
+`ix_warehouse_dim_account_customer(customer_key)`.
+
+`warehouse.dim_transaction_type`:
+`transaction_type_key BIGINT PK`, `source_system VARCHAR(50) NULL`,
+`transaction_type_code VARCHAR(30) NULL`,
+`is_revenue_candidate BOOLEAN NOT NULL DEFAULT FALSE`,
+`is_unknown BOOLEAN NOT NULL`, `created_at`.
+PK `pk_warehouse_dim_transaction_type(transaction_type_key)`; check
+`ck_warehouse_dim_transaction_type_surrogate` requires key `-1` iff unknown;
+check `ck_warehouse_dim_transaction_type_identity` requires NULL source/code
+for unknown and non-NULL source/code for ordinary rows. Unique partial index
+`uq_warehouse_dim_transaction_type_natural(source_system,
+transaction_type_code) WHERE NOT is_unknown`.
+
+`warehouse.dim_currency`:
+`currency_key BIGINT PK`, `source_system VARCHAR(50) NULL`,
+`currency_code CHAR(3) NULL`, `decimal_places SMALLINT NULL`,
+`is_unknown BOOLEAN NOT NULL`, `created_at`.
+PK `pk_warehouse_dim_currency(currency_key)`; check
+`ck_warehouse_dim_currency_surrogate` requires key `-1` iff unknown; check
+`ck_warehouse_dim_currency_identity` requires NULL source/code/decimal places
+for unknown and non-NULL values for ordinary rows. Unique partial index
+`uq_warehouse_dim_currency_natural(source_system, currency_code)
+WHERE NOT is_unknown`.
+
+`warehouse.dim_date`:
+`date_key BIGINT PK`, `calendar_date DATE NULL`,
+`source_system VARCHAR(50) NOT NULL DEFAULT 'COMMON'`,
+`year SMALLINT NULL`, `month SMALLINT NULL`, `day SMALLINT NULL`,
+`is_unknown BOOLEAN NOT NULL`, `created_at`.
+PK `pk_warehouse_dim_date(date_key)`; check
+`ck_warehouse_dim_date_surrogate` requires key `-1` iff unknown; check
+`ck_warehouse_dim_date_identity` requires date/year/month/day for ordinary rows
+and no calendar date or date parts for unknown. Unique partial index
+`uq_warehouse_dim_date_natural(source_system, calendar_date)
+WHERE NOT is_unknown`.
+
+For Type 2 dimensions, the `*_version` index prevents duplicate effective
+start rows and `*_current` prevents more than one current row per natural key.
+Non-overlapping historical intervals are enforced within publication and
+rematch transactions; no exclusion extension is introduced.
+
+`warehouse.fact_transactions` columns:
+`transaction_key BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 1)`,
+`source_system VARCHAR(50) NOT NULL`, `source_transaction_id UUID NOT NULL`,
+`source_revision BIGINT NOT NULL`, `domain VARCHAR(30) NOT NULL`,
+`transaction_type VARCHAR(50) NOT NULL`,
+`transaction_timestamp TIMESTAMPTZ NOT NULL`, `currency_code CHAR(3) NOT NULL`,
+`transaction_amount NUMERIC(38,6) NOT NULL`, `source_sign SMALLINT NOT NULL`,
+`account_key BIGINT NOT NULL DEFAULT -1`,
+`destination_account_key BIGINT NULL DEFAULT -1`,
+`transaction_type_key BIGINT NOT NULL DEFAULT -1`,
+`currency_key BIGINT NOT NULL DEFAULT -1`, `date_key BIGINT NOT NULL DEFAULT -1`,
+`run_id UUID NOT NULL`, `raw_record_id UUID NOT NULL`,
+`published_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+PK `pk_warehouse_fact_transactions(transaction_key)`; unique
+`uq_warehouse_fact_transactions_business(source_system, domain,
+source_transaction_id)` and `uq_warehouse_fact_transactions_run_key(run_id,
+transaction_key)` for run-qualified foreign keys; check
+`ck_warehouse_fact_transactions_domain` allows `FINANCE`, `RETAIL`, or
+`TELECOM`; check `ck_warehouse_fact_transactions_source_sign` requires
+`source_sign IN (-1, 1)`. FKs
+`fk_warehouse_fact_transactions_account(account_key) ->
+warehouse.dim_account(account_key)`,
+`fk_warehouse_fact_transactions_destination(destination_account_key) ->
+warehouse.dim_account(account_key)`,
+`fk_warehouse_fact_transactions_type(transaction_type_key) ->
+warehouse.dim_transaction_type(transaction_type_key)`,
+`fk_warehouse_fact_transactions_currency(currency_key) ->
+warehouse.dim_currency(currency_key)`,
+`fk_warehouse_fact_transactions_date(date_key) ->
+warehouse.dim_date(date_key)` all use `ON DELETE RESTRICT`;
+`fk_warehouse_fact_transactions_run(run_id) -> ops.pipeline_run(run_id)
+ON DELETE RESTRICT`; composite FK
+`fk_warehouse_fact_transactions_raw(run_id, raw_record_id)` references
+`raw.source_record(run_id, raw_record_id) ON DELETE RESTRICT`.
+Indexes: `ix_warehouse_fact_transactions_event(transaction_timestamp)`;
+`ix_warehouse_fact_transactions_account_event(account_key,
+transaction_timestamp)`;
+`ix_warehouse_fact_transactions_destination_event(destination_account_key,
+transaction_timestamp)`;
+`ix_warehouse_fact_transactions_type(transaction_type_key)`;
+`ix_warehouse_fact_transactions_currency(currency_key)`;
+`ix_warehouse_fact_transactions_date(date_key)`;
+`ix_warehouse_fact_transactions_run(run_id)`;
+`ix_warehouse_fact_transactions_raw(raw_record_id)`.
+Zero-value source transactions remain in `fact_transactions` with
+`transaction_amount = 0`; `source_sign` still records semantic direction.
+The loader explicitly writes NULL to `destination_account_key` for a
+non-transfer. `-1` is the unknown-member key when a transfer destination is
+present but unresolved; it does not change transfer or revenue semantics.
+
+`warehouse.fact_finance_ledger` columns:
+`ledger_key BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 1)`,
+`ledger_effect_id UUID NOT NULL`, `transaction_key BIGINT NOT NULL`,
+`source_transaction_id UUID NOT NULL`, `source_account_natural_key UUID NOT NULL`,
+`account_key BIGINT NOT NULL DEFAULT -1`, `ledger_effect VARCHAR(20) NOT NULL`,
+`signed_amount NUMERIC(38,6) NOT NULL`, `currency_code CHAR(3) NOT NULL`,
+`effect_timestamp TIMESTAMPTZ NOT NULL`, `source_revision BIGINT NOT NULL`,
+`run_id UUID NOT NULL`,
+`published_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`.
+PK `pk_warehouse_fact_finance_ledger(ledger_key)`; unique
+`uq_warehouse_fact_finance_ledger_effect_id(ledger_effect_id)` and
+`uq_warehouse_fact_finance_ledger_transaction_effect(transaction_key,
+ledger_effect, source_account_natural_key)`; check
+`ck_warehouse_fact_finance_ledger_sign` requires DEBIT with a negative signed
+amount or CREDIT with a positive signed amount. Composite FK
+`fk_warehouse_fact_finance_ledger_transaction_run(run_id, transaction_key) ->
+warehouse.fact_transactions(run_id, transaction_key) ON DELETE RESTRICT`;
+FK `fk_warehouse_fact_finance_ledger_account(account_key) ->
+warehouse.dim_account(account_key) ON DELETE RESTRICT`.
+Indexes: `ix_warehouse_fact_finance_ledger_account_effect(account_key,
+effect_timestamp)` and `ix_warehouse_fact_finance_ledger_run(run_id)`.
+
+Only nonzero Finance transactions produce ledger effects. A zero-value
+transaction has zero expected ledger rows and cannot generate a missing-ledger
+alert. For a nonzero transfer, balance and exactly-two-ledger-row invariants
+are checked in the publication transaction; they are not row-local CHECK
+constraints. Stable `ledger_effect_id` identity excludes rematchable
+surrogate keys.
+
+### 11.5 Dependency Order and Deferred Foreign Keys
+
+Creation order is: `ops.pipeline_run`; remaining run-only operational tables;
+`raw.source_record`; raw-dependent quarantine/lineage and staging tables;
+dimensions in customer, account, transaction type, currency, date order;
+`warehouse.fact_transactions`; then `warehouse.fact_finance_ledger`.
+`ops.publication_attempt` follows reconciliation results, and committed
+evidence/failure follow attempts.
+
+The only deferred FK in this baseline is
+`fk_ops_unresolved_dimension_references_run_transaction`:
+`ops.unresolved_dimension_references(run_id, transaction_key) ->
+warehouse.fact_transactions(run_id, transaction_key) ON DELETE RESTRICT`,
+added after the fact table exists. Dimension references in the published fact
+and the ledger-to-fact/account references are created after their target
+tables; no placeholder relations or untracked FK omissions are part of the
+design.
+
+### 11.6 Inferred Physical Decisions and Justification
+
+| Inference | Justification and behavior boundary |
+|---|---|
+| `run_status` is canonical; `dbt_failed` is included in its check. | The later physical inventory names `run_status`; the approved run transition table includes `dbt_failed`. No transition behavior is changed. |
+| Run counters are BIGINT with zero defaults; `trigger_reference` is VARCHAR(100). | Counts and schedule/on-demand request identity are explicit minimum run metadata; the request ID format remains unconstrained. |
+| Watermark and publication evidence retain `source_revision` separately from cursor tuples. | The design explicitly separates revision precedence from `(timestamp, UUID)` extraction boundaries; evidence also captures the revision and cursor upper boundary. |
+| Reconciliation uses nullable currency and amount fields with paired scope-specific unique indexes. | Count-only results may omit currency and all amount/tolerance fields. Monetary results require one currency, all four amount/tolerance values, exact source-minus-target difference, and nonnegative tolerance. `NULLS NOT DISTINCT` indexes distinguish aggregate rows from record rows and include source/target revisions without null uniqueness gaps. |
+| Lineage polymorphic target identifiers use VARCHAR(255) and target row versions VARCHAR(100). | One audit relation traces UUID, BIGINT, and effective-dated target identities without a polymorphic FK. Uniqueness includes target version; ledger lineage uses the stable `ledger_effect_id` as target key. |
+| `backend_pid INTEGER` records the PostgreSQL backend; active uniqueness is one row per source. | The session advisory lock is authoritative. After acquiring it, a recovery owner releases stale `acquired` metadata rows before inserting a new active row; PID or timeout alone never proves lock loss. |
+| Working candidates use a typed business key plus JSONB dimension attributes. | The approved model allows domain-specific extension payloads while keeping run identity, source identity, revisions, and effective dates explicit. |
+| Unknown dimension natural/source keys may be NULL; their surrogate key is `-1`. | This directly implements the approved unknown-member rule that the row has no ordinary natural-key value. Checks keep unknown and ordinary rows distinct. |
+| Account/customer natural keys are UUID and the date natural key is `(source_system, calendar_date)`. | The later physical inventory explicitly defines UUID account/customer keys and a common date source; this supersedes earlier generic VARCHAR/domain-scope summaries. |
+| Finance source UUIDs remain native; non-UUID domain identifiers use the shared UUIDv5 mapping contract in section 11.7. | The approved shared physical schema uses UUID keys. A stable namespace, versioned unambiguous canonical input, original source identifier, and collision handling preserve cross-domain determinism without changing Finance IDs. |
+| SCD Type 2 non-overlap is transaction-enforced; no extension is installed. | The approved design allows publication/rematch validation when exclusion support is unavailable; the initial project does not need `btree_gist`. |
+| `committed_at` is sampled with `clock_timestamp()` immediately before commit. | This is a near-commit time only. Recovery establishes success by validating immutable committed evidence and its matching run, attempt, reconciliation, and watermark; timestamp presence alone is not proof. |
+
+Zero-value source transactions remain in `warehouse.fact_transactions` and
+produce no ledger rows; strict nonzero ledger sign checks remain unchanged.
+`staging.working_source_record` stores one classification per raw occurrence.
+Canonical revision uniqueness remains on
+`staging.working_canonical_transaction`; no new relation is required.
+
+### 11.7 Shared Source Identifier Contract
+
+Finance UUID identifiers remain native and are not re-hashed. For non-UUID
+Retail and Telecom identifiers, derive the shared UUID key with UUID version 5
+using this fixed namespace:
+`21f21fc4-4e16-5eea-b98a-12f5e716e811`.
+
+The UUIDv5 name is UTF-8 encoded using this exact format:
+
+`uuid5-v1|<byte-length>:<domain>|<byte-length>:<source_system>|<byte-length>:<entity_type>|<byte-length>:<identifier_type>|<byte-length>:<canonical_identifier>`
+
+Lengths count UTF-8 bytes after type-specific normalization; literal separators
+are not included in component lengths. Domain is the canonical uppercase
+domain code. Source-system and entity-type values are stable configured
+identifiers, not display names, normalized to NFC while preserving case.
+Identifier type is a stable lowercase ASCII token. UUID identifiers use
+lowercase hyphenated form; integer identifiers use invariant base-10 form;
+string identifiers preserve exact Unicode code points, case, and whitespace
+without Unicode normalization. Composite identifiers serialize declared
+fields in fixed order, normalizing each by its declared type and applying the
+same length-prefix rule. Other identifier types require an explicit serializer
+before onboarding.
+
+Persist `source_entity_type VARCHAR(50)`, `source_identifier_type VARCHAR(50)`,
+`source_identifier_mapping_version VARCHAR(20)`, and the original source
+identifier as `TEXT` alongside the canonical UUID in raw and lineage records.
+Finance uses `native-v1`; future non-UUID mappings use `uuid5-v1`. The source
+identifier's original text is not normalized or overwritten.
+`source_record_key` is the UUID key; `source_record_key_original` is the
+troubleshooting value. An absent or invalid source key may have a NULL
+canonical key in raw occurrence data and is classified/rejected there;
+accepted canonical transactions still require a valid UUID key.
+
+Retries with the same components and mapping version must reproduce the same
+UUID. Before
+canonical acceptance, compare the full canonical input for an existing UUID.
+If the UUID exists with different input components, quarantine the occurrence
+with rule ID `DQ-018` and emit an `ops.alert_record` `DATA_INTEGRITY` alert;
+never overwrite or merge it. Raw occurrences remain distinct regardless of
+mapped UUID equality.

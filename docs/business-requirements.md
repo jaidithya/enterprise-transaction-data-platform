@@ -4,7 +4,7 @@
 
 | Item | Description |
 |---|---|
-| Document status | Approved Baseline - Version 1.1 |
+| Document status | Approved Baseline - Version 1.2 |
 | Project | Enterprise Transaction Data Platform |
 | Milestone | 2 - Business Requirements and Functional Design |
 | Data classification | Synthetic data only |
@@ -17,6 +17,7 @@
 |---|---|---|
 | 1.0 | Approved Baseline | Original cross-domain requirements and acceptance baseline |
 | 1.1 | Approved Baseline | Added explicit stale/superseded/conflicting reconciliation classes; published-state reporting isolation; Finance transaction and ledger fact separation; and initial same-source concurrency deferral |
+| 1.2 | Approved Baseline | Defined zero-value Finance ledger behavior, shared deterministic UUIDv5 source-key mapping, occurrence-level classification, and immutable publication-evidence recovery |
 
 ## 1. Business Background and Problem Statement
 
@@ -327,10 +328,11 @@ inside configuration files.
 |---|---|
 | DQ-FIN-001 | Deposit, withdrawal, transfer, and payment are distinct transaction types |
 | DQ-FIN-002 | Transfers shall require source and destination account identifiers |
-| DQ-FIN-003 | Transfer amount shall reconcile across both related ledger effects |
+| DQ-FIN-003 | Nonzero transfer amount shall reconcile across both related ledger effects |
 | DQ-FIN-004 | Withdrawal amount shall not be represented as revenue |
 | DQ-FIN-005 | Transfer amount shall not be represented as revenue |
 | DQ-FIN-006 | Payment classification shall follow whether the business is receiving or making the payment |
+| DQ-FIN-007 | A valid zero-value Finance transaction shall remain in the transaction fact and shall not produce a zero-value ledger effect |
 
 ### 8.2 Retail Rules
 
@@ -353,6 +355,7 @@ inside configuration files.
 | DQ-TEL-003 | Billing amount shall not be classified as cash received solely by invoice value |
 | DQ-TEL-004 | Subscription revenue shall require a configured recognition rule and an applicable subscription period |
 | DQ-TEL-005 | Duplicate API pages or repeated JSON records shall not create duplicate target transactions |
+| DQ-018 | A UUIDv5 key collision between different canonical identifier inputs shall be detected, quarantined, and alerted without overwriting or merging source records |
 
 ## 9. Source-to-Target Reconciliation
 
@@ -363,7 +366,7 @@ inside configuration files.
 | REC-003 | Reconciliation shall compare accepted records against target loaded records |
 | REC-004 | Count reconciliation shall include extracted, landed, accepted, rejected, duplicate, and target counts |
 | REC-005 | Amount reconciliation shall compare configured source amount fields with the accepted and target amount representations |
-| REC-006 | Finance reconciliation shall preserve ledger balance and transfer pairing expectations |
+| REC-006 | Finance reconciliation shall preserve nonzero ledger balance and transfer pairing expectations; valid zero-value transactions expect no ledger effects |
 | REC-007 | Retail reconciliation shall reconcile purchase, return, and refund counts and amounts by type |
 | REC-008 | Telecom reconciliation shall reconcile billing, recharge, and subscription payment counts and amounts by type |
 | REC-009 | Reconciliation shall report differences by rule, key, source, and run |
@@ -382,8 +385,9 @@ inside configuration files.
 | REC-022 | Only successfully published warehouse state shall be consumed for business reporting |
 | REC-023 | Finance reconciliation shall account for one transaction fact and the associated account-level ledger effects separately |
 | REC-024 | Initial same-source concurrency shall use one active processing run per source; same-source range-level concurrency is deferred |
-| REC-025 | Publication attempts shall create immutable committed evidence and at most one sanitized failure audit record per failed attempt |
+| REC-025 | Publication attempts shall create immutable committed evidence with a near-commit timestamp and at most one sanitized failure audit record per failed attempt; evidence validation, not timestamp presence, establishes success during recovery |
 | REC-026 | Incremental extraction shall use `(updated_at, transaction_id)` with inclusive overlap lower timestamps and a consistent captured upper boundary |
+| REC-027 | Finance reconciliation shall count valid zero-value transactions in the transaction fact, expect zero ledger effects for them, and not raise a missing-ledger alert |
 
 The reconciliation formula shall use the following base identity:
 
@@ -493,6 +497,8 @@ implemented in a later milestone.
 | FR-094 | The Finance source shall use UUID transaction IDs and BIGINT source revisions |
 | FR-095 | Ledger effects shall use deterministic source-business identities and shall be replaceable atomically for revised transactions |
 | FR-096 | SCD Type 2 versions shall use scoped natural keys and shall prohibit overlapping validity intervals |
+| FR-097 | Finance UUID identifiers shall remain native; non-UUID Retail and Telecom identifiers shall use UUIDv5 under the documented fixed namespace with versioned, unambiguous canonical input comprising domain, source system, entity type, and source identifier; the original identifier shall remain traceable |
+| FR-098 | Every raw physical occurrence shall receive its own run-scoped classification independently of canonical source-key/revision uniqueness |
 
 Failure and recovery states shall include at minimum: `created`, `running`,
 `load_committed`, `dbt_running`, `dbt_failed`, `reconciliation_running`,
@@ -579,13 +585,22 @@ operator intervention.
 | AC-036 | A publication rollback leaves published warehouse and watermark state unchanged and records failure audit information separately | Publication failure test |
 | AC-037 | Streamlit business dashboards expose only successfully published warehouse state | Dashboard source review |
 | AC-038 | Stale, superseded, duplicate and conflicting_payload records remain separate and cannot be counted as inserted or updated | Revision classification test |
-| AC-039 | A Finance transfer produces one transaction fact and two balanced ledger effects | Finance ledger test |
+| AC-039 | A nonzero Finance transfer produces one transaction fact and two balanced ledger effects | Finance ledger test |
 | AC-040 | One failed publication attempt produces exactly one failure audit record and cannot create mismatched run/attempt evidence | Publication failure test |
-| AC-041 | Committed publication evidence prevents duplicate retry publication and watermark advancement | Recovery test |
+| AC-041 | Matching committed publication evidence confirms the prior atomic outcome and prevents duplicate retry publication or a second watermark advancement | Recovery test |
 | AC-042 | Incremental extraction uses deterministic `(updated_at, transaction_id)` ordering and inclusive overlap timestamps | Cursor test |
 | AC-043 | Key -1 is present for every applicable unknown dimension and normal identity values remain positive | Dimension DDL/test |
 | AC-044 | Revised transactions replace obsolete ledger effects atomically and preserve deterministic ledger effect identity | Revision ledger test |
 | AC-045 | SCD Type 2 rows prohibit overlapping validity intervals and allow exactly one current row per scoped natural key | SCD constraint test |
+| AC-046 | A valid zero-value Finance transaction, including a zero transfer, is stored once in `fact_transactions`, produces no ledger rows, reconciles with an expected ledger count of zero, and produces no missing-ledger alert | Finance zero-value integration test |
+| AC-047 | Repeated mapping of the same non-UUID identifier tuple and mapping version yields the same UUIDv5; representative tuples differing by domain, source system, entity type, or identifier yield distinct UUIDs; original identifiers remain queryable; a simulated different-input collision is quarantined and alerted without overwrite | Identifier mapping and simulated-collision test |
+| AC-048 | Every raw occurrence is retained and classified once as `selected`, `new`, `newer_revision`, `identical_revision`, `duplicate`, `stale_revision`, `superseded_revision`, `conflicting_payload`, or `rejected`; canonical `(run, source system, transaction key, revision)` uniqueness remains enforced | Occurrence classification integration test |
+| AC-049 | After an uncertain publication outcome, only fully matching immutable committed evidence on the primary establishes success; timestamps or run status alone do not trigger recovery success | Publication recovery test |
+| AC-050 | Aggregate and record-level reconciliation rows coexist for nullable currency/key/revision scopes; duplicate scope identities are rejected; monetary rows require one currency, exact signed difference, and nonnegative tolerance | Reconciliation constraint test |
+| AC-051 | Lineage distinguishes multiple ledger effects and target row versions while preventing duplicate lineage for the same target version, including NULL versions | Lineage constraint test |
+| AC-052 | A stale acquired-lock metadata row does not block a new owner that first acquires the session advisory lock; an active holder cannot have its metadata released by timeout or PID inference | Concurrency recovery test |
+| AC-053 | Partial or reversed timestamp/UUID cursor pairs and source/run ownership mismatches are rejected; complete bounds are ordered | Cursor and FK integration test |
+| AC-054 | Terminal working-data cleanup removes only run-scoped staging rows and leaves raw occurrences, published facts, lineage, reconciliation, and publication evidence intact | Cleanup integration test |
 
 Acceptance criteria shall be implemented in pytest or integration test evidence
 as the corresponding milestones provide executable functionality. A document
@@ -670,6 +685,11 @@ real-world scale, latency, availability, or cost.
 10. PostgreSQL is the target warehouse, Docker Compose provides local
     infrastructure, Streamlit provides operations and analytics interfaces,
     and GitHub Actions provides automated code-quality and test workflows.
+
+The shared identifier contract preserves Finance UUIDs and defines UUIDv5
+mapping for future non-UUID Retail and Telecom identifiers. It is a design
+baseline only; Retail and Telecom ingestion remains out of scope until their
+later milestones.
 
 ## 18. Approved Platform Baseline
 

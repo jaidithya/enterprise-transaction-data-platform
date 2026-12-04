@@ -23,6 +23,8 @@ This matrix maps approved Milestone 2 requirement identifiers to the Milestone
 | FR-017, DQ and data model SCD design | SCD 1/2 design | Dimension history test |
 | FR-072 to FR-083 | Airflow, metadata scheduling, and backfill design | DAG dependency/concurrency test |
 | FR-084 to FR-090 | Streamlit and alert design | Dashboard and alert test |
+| FR-097 | UUIDv5 shared identifier contract; native Finance UUID preservation | Identifier normalization, retry consistency, and collision handling test |
+| FR-098, FR-013, DQ-008 | Occurrence-level classification separate from canonical revision uniqueness | Raw occurrence classification test |
 
 ## 3. Data Quality and Reconciliation
 
@@ -31,6 +33,8 @@ This matrix maps approved Milestone 2 requirement identifiers to the Milestone
 | DQ-001 to DQ-012 | Canonical contract and validation | Unit validation suite |
 | DQ-013 to DQ-015 | Decimal and currency design | Precision/currency test |
 | DQ-FIN-001 to DQ-FIN-006 | Finance mapping and fact grain | Finance semantics test |
+| DQ-FIN-007 | Zero-value Finance transaction and ledger semantics | Zero-value transaction/ledger reconciliation test |
+| DQ-018 | UUIDv5 collision handling | Simulated identifier collision test |
 | DQ-RTL-001 to DQ-RTL-007 | Retail fact preparation rules | Retail reversal test |
 | DQ-TEL-001 to DQ-TEL-005 | Telecom canonical extension readiness | Telecom domain test |
 | REC-001 to REC-003 | Extract/land/accept/load reconciliation | Pipeline reconciliation test |
@@ -40,6 +44,7 @@ This matrix maps approved Milestone 2 requirement identifiers to the Milestone
 | REC-017 to REC-018 | State machine and recovery-safe transaction design | Partial-failure test |
 | REC-019 | Source-to-target lineage design | Lineage report test |
 | REC-020 | Retail linked reversal design | Double-count test |
+| REC-027, REC-006, REC-023 | Zero-value transaction fact count and zero expected ledger effects | Finance zero-value reconciliation test |
 
 ## 4. Non-Functional Requirements
 
@@ -93,6 +98,15 @@ This matrix maps approved Milestone 2 requirement identifiers to the Milestone
 | AC-043 | Unknown dimension initialization |
 | AC-044 | Revised ledger replacement |
 | AC-045 | SCD Type 2 constraints |
+| AC-046 | Zero-value Finance transaction fact with no ledger row or false missing-ledger alert |
+| AC-047 | Stable UUIDv5 mapping, original identifier retention, and collision rejection |
+| AC-048 | Per-occurrence classification and preserved canonical revision uniqueness |
+| AC-049 | Immutable evidence-based uncertain-commit recovery |
+| AC-050 | Aggregate/record reconciliation uniqueness and amount constraints |
+| AC-051 | Lineage uniqueness across ledger effects and target versions |
+| AC-052 | Advisory-lock-first recovery from stale persistent lock metadata |
+| AC-053 | Cursor pair, ordering, and run/source ownership constraints |
+| AC-054 | Working-data cleanup preserves raw, audit, lineage, and published rows |
 
 ## 6. Traceability Maintenance
 
@@ -119,10 +133,19 @@ When a future milestone adds implementation:
 | Unknown dimensions and rematch | FR-048 to FR-051 | unknown-key/rematch test |
 | Deterministic ledger effects | FR-095, DQ-FIN-002 to DQ-FIN-006 | revised ledger replacement test |
 | SCD Type 2 integrity | FR-096, FR-052 to FR-053 | overlap/current-row test |
+| Complete physical warehouse dictionary | FR-008, FR-020 to FR-028, FR-038 to FR-053, FR-097 to FR-098, REC-001 to REC-027, NFR-028, AC-040 to AC-054 | PostgreSQL schema inventory and constraint tests |
+| Zero-value Finance events | DQ-FIN-007, REC-006, REC-023, REC-027 | Zero-value fact/ledger reconciliation case |
+| Shared UUIDv5 source identifier contract | FR-097, DQ-018, NFR-025 | Stable namespace, normalization, retry, and simulated-collision cases |
+| Raw occurrence classification | FR-013, FR-098, DQ-008, REC-021 | Multiple physical occurrences with one canonical revision key |
+| Scope-specific reconciliation uniqueness | REC-009, REC-014, REC-015, AC-050 | Aggregate and record-level rows with NULL currency/key contexts |
+| Evidence-based uncertain publication recovery | REC-017, REC-025, FR-093, AC-049 | Matching, missing, and mismatched committed evidence cases |
+| Stale lock metadata recovery | REC-024, FR-077 to FR-078, AC-052 | Session-lock ownership and stale metadata recovery |
+| Cursor pair and source ownership integrity | FR-020 to FR-028, REC-026, AC-053 | Pair-nullability, tuple-order, and composite-FK checks |
+| Safe run-scoped cleanup | NFR-040 to NFR-043, AC-054 | Terminal working cleanup with audit and publication retention |
 
-## 8. BRD 1.1 Amendment Summary
+## 8. BRD 1.2 Amendment Summary
 
-The approved BRD is now **Version 1.1**. The requested amendments are recorded
+The approved BRD is now **Version 1.2**. The requested amendments are recorded
 in the BRD Document Control, Reconciliation, Acceptance Criteria, and
 Scope/Assumptions sections:
 
@@ -132,5 +155,11 @@ Scope/Assumptions sections:
 3. Finance transaction facts and account-level ledger facts are separate.
 4. Same-source range-level concurrency is deferred; initial concurrency is one
    active processing run per source.
+5. Valid zero-value Finance events remain transaction facts and produce no
+   ledger effects.
+6. Non-UUID Retail and Telecom identifiers use the documented fixed UUIDv5
+   namespace while preserving original identifiers; Finance UUIDs remain native.
+7. Raw occurrence classifications are separate from canonical revision
+   uniqueness, and uncertain publication recovery relies on immutable evidence.
 
 No existing identifier was removed or silently renumbered.

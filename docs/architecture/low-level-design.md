@@ -278,12 +278,15 @@ success. The transaction shall:
 The transaction shall also insert immutable `ops.committed_publication_evidence`
 for the successful attempt. The evidence row shall include run ID, attempt ID,
 attempt number, source ID, source revision upper boundary, cursor upper tuple,
-watermark tuple, reconciliation ID, dbt invocation ID, commit timestamp,
+watermark tuple, reconciliation ID, dbt invocation ID, `committed_at` sampled
+immediately before commit as a near-commit timestamp,
 warehouse transaction count and ledger effect count.
 
 For recovery, committed evidence is authoritative for publication status.
 Recovery shall not require the current watermark to equal the historical
-attempt watermark.
+attempt watermark. Timestamp existence alone is not proof of commit; recovery
+validates immutable evidence and its run, attempt, reconciliation, cursor,
+watermark, and count relationships.
 
 The initial implementation uses direct transactional insert/update statements
 from run-scoped working tables. It does not use table swaps or versioned
@@ -426,7 +429,13 @@ Ledger reconciliation is separate:
 `accepted_transaction_count` is one count per `fact_transactions` candidate.
 `ledger_effect_count` is one count per `fact_finance_ledger` candidate.
 
-For each accepted transfer:
+Every valid Finance source transaction, including a zero-value transaction,
+is retained in `fact_transactions`. A zero-value transaction produces no
+ledger effect; reconciliation expects zero ledger effects for that transaction
+and must not report a missing-ledger alert. Nonzero ledger effects retain the
+strict signed-amount and account-balance checks.
+
+For each accepted nonzero transfer:
 `ledger_effect_count = 2`; `SUM(signed_amount) = 0`.
 
 #### 9.2 Finance Ledger Identity and Revision Replacement

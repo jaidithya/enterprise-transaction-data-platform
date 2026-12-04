@@ -93,13 +93,16 @@ flowchart LR
 2. Airflow checks for overlapping source/range executions.
 3. The Python runner creates or resumes a run in `ops`.
 4. The connector extracts a bounded batch and records extracted counts.
-5. Raw records are persisted with source, run, and lineage identity.
-6. Contract validation produces accepted, rejected, and duplicate classifications.
+5. Raw physical occurrences are persisted with source, run, canonical key,
+   original identifier, and occurrence lineage.
+6. Contract validation classifies each occurrence independently of canonical
+   source-key/revision uniqueness.
 7. Accepted records are normalized into the canonical transaction contract.
 8. A PostgreSQL load applies insert/update/unchanged decisions idempotently.
 9. dbt validates and transforms staging/intermediate records into warehouse models.
 10. Reconciliation compares extracted, landed, accepted, rejected, target, and
-    dbt model counts and amounts.
+    dbt model counts and amounts; zero-value Finance events remain transaction
+    facts and expect no ledger effects.
 11. Successful reconciliation completes the run; failed reconciliation leaves
     the run recoverable and prevents watermark advancement.
 12. Streamlit reads run, alert, lineage, reconciliation, and warehouse views.
@@ -122,12 +125,18 @@ The target publication model is:
    - applies dimensions and facts;
    - records the successful reconciliation and audit state;
    - advances the incremental watermark only for normal incremental runs;
+   - writes immutable committed publication evidence;
    - marks the run `published`.
 5. Business reporting switches to the newly published data in the same
    publication transaction or through a versioned view.
 6. A failed publication rolls back target publication, audit completion, and
    watermark advancement. Failure audit is written by a separate transaction
    after rollback.
+
+   After an uncertain commit, recovery checks matching committed evidence on the
+   primary and validates its run, attempt, reconciliation, cursor, watermark, and
+   count fields. Near-commit timestamps and run status alone do not establish
+   success.
 
 Streamlit business dashboards read only explicitly published views in
 `warehouse` or later `marts`. Operational pages may read `ops` for failed run,
